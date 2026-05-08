@@ -1,6 +1,6 @@
 {
   "name": "playwright-ai-matchers",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Provider-agnostic AI matchers for Playwright's expect() — ships with Claude Opus 4.7 (prompt caching + adaptive thinking), OpenAI, and Gemini adapters",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
