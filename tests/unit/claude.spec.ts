@@ -101,13 +101,15 @@ test.describe('ClaudeProvider: request', () => {
     expect((params.output_config as { effort: string }).effort).toBe('low');
   });
 
-  for (const effort of ['medium', 'high', 'xhigh'] as const) {
-    test(`effort ${effort} uses adaptive thinking with a readable summary`, async () => {
-      const { params } = await evaluateWith(verdict(true, 'Names a price.'), effort);
-      expect(params.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
-      expect((params.output_config as { effort: string }).effort).toBe(effort);
-    });
+  async function expectAdaptive(effort: 'medium' | 'high' | 'xhigh') {
+    const { params } = await evaluateWith(verdict(true, 'Names a price.'), effort);
+    expect(params.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+    expect((params.output_config as { effort: string }).effort).toBe(effort);
   }
+
+  test('effort medium uses adaptive thinking with a readable summary', () => expectAdaptive('medium'));
+  test('effort high uses adaptive thinking with a readable summary', () => expectAdaptive('high'));
+  test('effort xhigh uses adaptive thinking with a readable summary', () => expectAdaptive('xhigh'));
 
   test('defaults to medium effort', async () => {
     const { params } = await evaluateWith(verdict(true, 'Names a price.'));
