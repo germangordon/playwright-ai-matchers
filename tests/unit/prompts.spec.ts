@@ -117,6 +117,10 @@ test.describe('SHARED_SYSTEM_PROMPT', () => {
     expect(SHARED_SYSTEM_PROMPT).toContain('Common failure modes');
   });
 
+  test('no longer contains the triage heuristics section', () => {
+    expect(SHARED_SYSTEM_PROMPT).not.toContain('Triage heuristics');
+  });
+
   test('contains decisive verdicts and length principles', () => {
     expect(SHARED_SYSTEM_PROMPT).toContain('Prefer decisive verdicts over hedging');
     expect(SHARED_SYSTEM_PROMPT).toContain('Do not let response length influence your verdict');
