@@ -31,11 +31,15 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # Unit tests use fakes only: no API key, no cost.
+      - name: Unit tests
+        run: npm run test:unit
+
       - name: Verify dist
         run: |
           for f in dist/index.js dist/index.d.ts dist/matchers.js dist/matchers.d.ts \
                     dist/prompts.js dist/providers/claude.js dist/providers/openai.js \
-                    dist/providers/gemini.js dist/providers/cached.js; do
+                    dist/providers/gemini.js dist/providers/cached.js dist/reporter.js dist/usage.js; do
             [ -s "$f" ] || { echo "Missing or empty: $f"; exit 1; }
           done
           echo "All dist files present."
