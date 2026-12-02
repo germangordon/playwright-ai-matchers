@@ -1,7 +1,8 @@
-import { expect } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import type { ExpectMatcherState } from '@playwright/test';
 import { getDefaultProvider, getMiddleware } from './providers';
-import type { AIProvider, Effort, EvalType } from './providers/base';
+import type { AIProvider, Effort, EvalResult, EvalType } from './providers/base';
+import { toUsageRecord, USAGE_ANNOTATION } from './usage';
 import { formatMatcherMessage, AIProviderError } from './errors';
 import { runWithRetry } from './retry';
 
@@ -25,6 +26,17 @@ function isLocator(value: unknown): value is { innerText: () => Promise<string> 
   return value !== null
     && typeof value === 'object'
     && typeof (value as Record<string, unknown>).innerText === 'function';
+}
+
+/** Adds the call's tokens to the running test, for the usage reporter. Outside a test it does nothing. */
+function recordUsage(result: EvalResult): void {
+  let info: ReturnType<typeof test.info>;
+  try {
+    info = test.info();
+  } catch {
+    return;
+  }
+  info.annotations.push({ type: USAGE_ANNOTATION, description: JSON.stringify(toUsageRecord(result)) });
 }
 
 async function runMatcher(args: {
@@ -57,6 +69,8 @@ async function runMatcher(args: {
   const finalResult = middleware?.afterEvaluate
     ? await middleware.afterEvaluate(result)
     : result;
+
+  recordUsage(finalResult);
 
   return {
     pass: finalResult.pass,

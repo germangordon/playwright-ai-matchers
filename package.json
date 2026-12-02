@@ -1,7 +1,7 @@
 {
   "name": "playwright-ai-matchers",
-  "version": "2.2.0",
-  "description": "Provider-agnostic AI matchers for Playwright's expect() — ships with Claude Opus 4.7 (prompt caching + adaptive thinking), OpenAI, and Gemini adapters",
+  "version": "2.3.0",
+  "description": "Provider-agnostic AI matchers for Playwright's expect() — ships with Claude Opus 5.5 (structured outputs, prompt caching, adaptive thinking), plus OpenAI, Gemini and free local Ollama adapters",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "repository": {
@@ -15,12 +15,14 @@
   "files": [
     "dist",
     "src",
+    "reporter.js",
     "CHANGELOG.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.test.json --noEmit",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "test:unit": "playwright test tests/unit"
   },
   "keywords": [
     "playwright",
@@ -53,7 +55,7 @@
   },
   "devDependencies": {
     "@anthropic-ai/claude-code": "^2.1.128",
-    "@anthropic-ai/sdk": "^0.94.0",
+    "@anthropic-ai/sdk": "^1.16.0",
     "@google/generative-ai": "^0.21.0",
     "@playwright/test": "^1.49.0",
     "@types/node": "^22.0.0",

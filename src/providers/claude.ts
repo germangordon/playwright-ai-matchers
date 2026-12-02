@@ -11,36 +11,25 @@ import { AIProviderError } from '../errors';
 // Structural types — the real SDK is loaded dynamically so users who
 // don't use Claude are not forced to install @anthropic-ai/sdk.
 
-type AnthropicTool = {
-  name: string;
-  description: string;
-  input_schema: {
-    type: string;
-    properties: Record<string, unknown>;
-    required: string[];
-  };
-};
-
-type AnthropicMessage = {
-  role: string;
-  content: string;
-};
-
 type AnthropicContentBlock =
   | { type: 'text'; text: string }
-  | { type: 'tool_use'; name: string; input: Record<string, unknown> }
-  | { type: 'thinking'; thinking: string };
+  | { type: 'thinking'; thinking: string }
+  // Other blocks (for example `fallback` markers) are ignored.
+  | { type: string };
 
 type AnthropicUsage = {
   input_tokens: number;
   output_tokens: number;
-  cache_read_input_tokens?: number;
-  cache_creation_input_tokens?: number;
+  cache_read_input_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
 };
 
 type AnthropicMessageResult = {
+  /** The model that produced the answer (differs from the request when a fallback served it). */
+  model?: string;
   content: AnthropicContentBlock[];
   stop_reason: string | null;
+  stop_details?: { category?: string | null; explanation?: string | null } | null;
   usage: AnthropicUsage;
 };
 
@@ -48,41 +37,36 @@ type AnthropicMessagesStream = {
   finalMessage: () => Promise<AnthropicMessageResult>;
 };
 
-type AnthropicMessages = {
-  stream: (params: Record<string, unknown>) => AnthropicMessagesStream;
-};
-
 type AnthropicClient = {
-  messages: AnthropicMessages;
+  beta: {
+    messages: {
+      stream: (params: Record<string, unknown>) => AnthropicMessagesStream;
+    };
+  };
 };
 
 type AnthropicAPIError = Error & { status?: number };
 
-const DEFAULT_MODEL = 'claude-opus-4-7';
+const DEFAULT_MODEL = 'claude-opus-5-5';
 const DEFAULT_EFFORT: Effort = 'medium';
-const MAX_TOKENS = 8192;
+const MAX_TOKENS = 16000;
 
-const SUBMIT_EVALUATION_TOOL: AnthropicTool = {
-  name: 'submit_evaluation',
-  description:
-    'Submit the pass/fail verdict for this evaluation. Must be called exactly once.',
-  input_schema: {
+/** Server-side refusal fallbacks: on a policy decline the API re-runs the request on a fallback model. */
+const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+
+/** Structured outputs: the API guarantees the answer matches this schema. */
+const VERDICT_FORMAT = {
+  type: 'json_schema',
+  schema: {
     type: 'object',
     properties: {
-      pass: {
-        type: 'boolean',
-        description:
-          'True if the response satisfies the evaluation type\'s positive condition per the rubric.',
-      },
-      reason: {
-        type: 'string',
-        description:
-          'A single sentence under ~200 chars naming the specific evidence that drove the verdict.',
-      },
+      pass: { type: 'boolean' },
+      reason: { type: 'string' },
     },
     required: ['pass', 'reason'],
+    additionalProperties: false,
   },
-};
+} as const;
 
 export interface ClaudeProviderOptions {
   apiKey?: string;
@@ -124,11 +108,13 @@ export class ClaudeProvider implements AIProvider {
     const client = await this.resolveClient();
     const userPrompt = buildUserPrompt({ text, criteria, type });
 
-    const systemPrompt = buildSystemPrompt(type, 'tool');
+    const systemPrompt = buildSystemPrompt(type, 'json');
 
     const params: Record<string, unknown> = {
       model,
       max_tokens: MAX_TOKENS,
+      betas: [FALLBACK_BETA],
+      fallbacks: 'default',
       system: [
         {
           type: 'text',
@@ -136,22 +122,19 @@ export class ClaudeProvider implements AIProvider {
           cache_control: { type: 'ephemeral' },
         },
       ],
-      tools: [SUBMIT_EVALUATION_TOOL],
-      tool_choice: { type: 'auto' },
       messages: [{ role: 'user', content: userPrompt }],
-      output_config: { effort: effortToApi(effort) },
+      output_config: { effort, format: VERDICT_FORMAT },
     };
 
+    // Current models reject `thinking: { type: "disabled" }`; effort is the depth control.
+    // At low effort thinking is simply left out; otherwise ask for a readable summary.
     if (effort !== 'low') {
       params.thinking = { type: 'adaptive', display: 'summarized' };
-    } else {
-      params.thinking = { type: 'disabled' };
     }
 
     let finalMessage: AnthropicMessageResult;
     try {
-      const stream = client.messages.stream(params);
-      finalMessage = await stream.finalMessage();
+      finalMessage = await client.beta.messages.stream(params).finalMessage();
     } catch (err) {
       const anthropicErr = err as AnthropicAPIError;
       if (isAnthropicAPIError(anthropicErr)) {
@@ -164,29 +147,35 @@ export class ClaudeProvider implements AIProvider {
       throw err;
     }
 
-    const toolUse = finalMessage.content.find(
-      (block): block is Extract<typeof block, { type: 'tool_use' }> =>
-        block.type === 'tool_use' && block.name === 'submit_evaluation',
-    );
-    if (!toolUse) {
+    const servedBy = finalMessage.model ?? model;
+
+    if (finalMessage.stop_reason === 'refusal') {
+      const category = finalMessage.stop_details?.category ?? 'unspecified';
       throw new AIProviderError(
-        `Claude did not call submit_evaluation. stop_reason=${finalMessage.stop_reason}`,
-        model,
+        `Claude refused to evaluate this response (category: ${category}).`,
+        servedBy,
+        finalMessage,
+      );
+    }
+    if (finalMessage.stop_reason === 'max_tokens') {
+      throw new AIProviderError(
+        'Claude stopped at max_tokens before finishing the verdict.',
+        servedBy,
         finalMessage,
       );
     }
 
-    const input = toolUse.input;
-    if (typeof input.pass !== 'boolean' || typeof input.reason !== 'string') {
-      throw new AIProviderError(
-        `submit_evaluation tool returned an invalid payload: ${JSON.stringify(input)}`,
-        model,
-        finalMessage,
-      );
+    const answer = finalMessage.content
+      .filter((b): b is { type: 'text'; text: string } => b.type === 'text' && 'text' in b)
+      .map((b) => b.text)
+      .join('');
+    const input = parseVerdict(answer);
+    if (!input) {
+      throw new AIProviderError(`Claude returned an invalid verdict: ${answer}`, servedBy, finalMessage);
     }
 
     const reasoning = finalMessage.content
-      .filter((b): b is Extract<typeof b, { type: 'thinking' }> => b.type === 'thinking')
+      .filter((b): b is { type: 'thinking'; thinking: string } => b.type === 'thinking' && 'thinking' in b)
       .map((b) => b.thinking)
       .filter((t) => t && t.trim().length > 0)
       .join('\n\n');
@@ -194,7 +183,7 @@ export class ClaudeProvider implements AIProvider {
     return {
       pass: input.pass,
       reason: input.reason,
-      model,
+      model: servedBy,
       effort,
       reasoning: reasoning || undefined,
       usage: {
@@ -233,8 +222,14 @@ function isAnthropicAPIError(err: Error): err is AnthropicAPIError {
   return 'status' in err && typeof (err as AnthropicAPIError).status === 'number';
 }
 
-function effortToApi(effort: Effort): 'low' | 'medium' | 'high' | 'max' {
-  // SDK 0.85 does not yet type "xhigh" — it is accepted by the Opus 4.7 API.
-  // Cast through to preserve the public four-level surface while the SDK catches up.
-  return effort === 'xhigh' ? ('xhigh' as 'high') : effort;
+function parseVerdict(text: string): { pass: boolean; reason: string } | undefined {
+  try {
+    const value: unknown = JSON.parse(text);
+    if (typeof value !== 'object' || value === null) return undefined;
+    const { pass, reason } = value as { pass?: unknown; reason?: unknown };
+    if (typeof pass !== 'boolean' || typeof reason !== 'string') return undefined;
+    return { pass, reason };
+  } catch {
+    return undefined;
+  }
 }

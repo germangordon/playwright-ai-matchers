@@ -47,7 +47,27 @@ export function getMiddleware(): EvaluationMiddleware | null {
   return _middleware;
 }
 
+const PROVIDER_FACTORIES: Record<string, () => AIProvider> = {
+  claude: () => new ClaudeProvider(),
+  openai: () => new OpenAIProvider(),
+  gemini: () => new GeminiProvider(),
+  ollama: () => new OllamaProvider(),
+};
+
 function detectProvider(): AIProvider {
+  // An explicit choice wins over key detection, so a stray paid-provider key
+  // in the environment can never silently pick a provider you didn't want.
+  const forced = process.env.AI_MATCHERS_PROVIDER?.trim().toLowerCase();
+  if (forced) {
+    const factory = PROVIDER_FACTORIES[forced];
+    if (!factory) {
+      throw new AIProviderError(
+        `playwright-ai-matchers: unknown AI_MATCHERS_PROVIDER "${process.env.AI_MATCHERS_PROVIDER}". ` +
+          `Use one of: ${Object.keys(PROVIDER_FACTORIES).join(', ')}.`,
+      );
+    }
+    return factory();
+  }
   if (process.env.ANTHROPIC_API_KEY) {
     return new ClaudeProvider();
   }

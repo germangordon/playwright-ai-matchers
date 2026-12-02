@@ -174,7 +174,7 @@ More effort = more LLM reasoning tokens = better verdicts on ambiguous cases, at
 | Setup | API key + SDK | API key + SDK | API key + SDK | `ollama serve` |
 | Usage / reasoning in result | ✅ | ✅ | ✅ | ❌ |
 
-**Default: Claude Opus 4.7.** Prompt caching means that after the first assertions, the rubric (~10k tokens) is cached and subsequent calls are cheap.
+**Default: Claude Opus 5.5.** Prompt caching means that after the first assertions, the rubric (~10k tokens) is cached and subsequent calls are cheap.
 
 **Ollama limitation:** Ollama's OpenAI-compatible API does not expose token usage counts or chain-of-thought reasoning. `EvalResult.usage` and `EvalResult.reasoning` will be `undefined` when using `OllamaProvider`.
 
@@ -241,7 +241,7 @@ When a test fails, Playwright shows something like:
 
 ```
 Error: Expected response to convey "aggressive" sentiment, but it didn't.
-Model:     claude-opus-4-7 (effort: medium)
+Model:     claude-opus-5-5 (effort: medium)
 Reason:    Tone is apologetic and empathetic — the opposite of aggressive register.
 Received:  "I'm very sorry for the delay..."
 ```
@@ -297,7 +297,7 @@ setMiddleware({
 Each assertion is **one LLM call**:
 
 - **Latency:** ~1-3s with `medium`, 3-8s with `high`
-- **Cost:** with Claude Opus 4.7 + caching, ~$0.01-0.03 per assertion in repeated suites
+- **Cost:** with Claude Opus 5.5 + caching, roughly a cent per assertion (estimate; the usage reporter shows real numbers). Ollama is free.
 - **Volume:** 500 assertions in daily CI = ~$5-15/month, depending on effort
 
 Don't use these matchers for things a traditional matcher already validates well. `toContain('error')` is still the right tool for checking an exact string.

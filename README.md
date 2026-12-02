@@ -33,7 +33,7 @@ This library adds matchers that delegate validation to an LLM judge (Claude, GPT
 
 ```
 Error: Expected response to convey "empathetic" sentiment, but it didn't.
-Model:     claude-opus-4-7 (effort: medium)
+Model:     claude-opus-5-5 (effort: medium)
 Reason:    Tone is purely procedural ("Submit a ticket via the portal") — no acknowledgment of frustration.
 Received:  "Submit a ticket via the portal."
 ```
@@ -202,12 +202,25 @@ Cache files are stored in `.playwright-ai-cache/` in the project root. Add it to
 
 ## Providers
 
-If you export only one API key, the library uses it. To force a provider globally:
+### Choose the provider explicitly (recommended)
+
+Set `AI_MATCHERS_PROVIDER` to `claude`, `openai`, `gemini` or `ollama`. It wins over API-key
+detection, so a stray key in your shell can never pick a paid provider you didn't intend:
+
+```bash
+AI_MATCHERS_PROVIDER=ollama OLLAMA_MODEL=qwen3.5:9b npx playwright test   # free, local
+AI_MATCHERS_PROVIDER=claude npx playwright test                            # Claude Opus 5.5
+```
+
+Without it, the first key found is used, in this order: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GOOGLE_API_KEY`/`GEMINI_API_KEY`, then `OLLAMA_MODEL`/`OLLAMA_BASE_URL`.
+
+To force a provider in code:
 
 ```ts
 import { setDefaultProvider, ClaudeProvider } from 'playwright-ai-matchers';
 
-setDefaultProvider(new ClaudeProvider({ model: 'claude-opus-4-7' }));
+setDefaultProvider(new ClaudeProvider({ model: 'claude-opus-5-5' }));
 ```
 
 Or pass a provider per matcher:
@@ -224,11 +237,15 @@ await expect(response).toSatisfy('criterion', {
 |---------|:-----------------:|:------:|:------:|:--------------:|
 | Semantic evaluation | ✅ | ✅ | ✅ | ✅ |
 | Prompt caching | ✅ native | ⚠️ auto | ❌ | ❌ |
+| Schema-guaranteed verdict (structured outputs) | ✅ | ❌ | ❌ | ❌ |
 | Adaptive thinking | ✅ | ✅ | ✅ | ❌ |
 | No API key needed | ❌ | ❌ | ❌ | ✅ |
 | Runs offline | ❌ | ❌ | ❌ | ✅ |
 
-Default is Claude Opus 4.7 — prompt caching makes the ~10k-token rubric cheap after the first assertion in a run.
+Default is **Claude Opus 5.5** ($4 input / $20 output per million tokens). The rubric is cached
+after the first assertion of a run and re-read at $0.20 per million tokens, the verdict comes back
+as schema-validated JSON (structured outputs), and if Claude declines a request the API retries it
+on a fallback model automatically (server-side refusal fallbacks).
 
 ### Ollama — run evaluations locally, no API key
 
@@ -236,7 +253,7 @@ Use any model available in [Ollama](https://ollama.com) without sending data to 
 
 ```bash
 # Install Ollama, then pull a model
-ollama pull llama3.2
+ollama pull qwen3.5:9b
 ```
 
 ```ts
@@ -248,11 +265,14 @@ setDefaultProvider(new OllamaProvider({ model: 'llama3.2' }));
 Or set environment variables (no code change needed):
 
 ```bash
-export OLLAMA_MODEL=llama3.2
+export AI_MATCHERS_PROVIDER=ollama
+export OLLAMA_MODEL=qwen3.5:9b
 # optional: export OLLAMA_BASE_URL=http://localhost:11434
 ```
 
-**Recommended models for evaluation quality:** `llama3.2`, `qwen2.5`, `mistral`, `phi4`, `gemma2`
+**Recommended models for evaluation quality:** `qwen3.5:9b`, `llama3.2`, `qwen2.5`, `mistral`, `phi4`, `gemma2`
+
+**Tip:** develop and iterate on your tests with Ollama for free, and switch to Claude (`AI_MATCHERS_PROVIDER=claude`) only for the runs that matter.
 
 > **Note:** Local models are less consistent than Claude or GPT-4o on ambiguous criteria. Use `effort: 'high'` for borderline cases and validate your setup with a few known-pass / known-fail examples before relying on results in CI.
 
@@ -263,9 +283,30 @@ export OLLAMA_MODEL=llama3.2
 Each assertion makes **one LLM call**.
 
 - **Latency:** ~1–3s with `effort: 'medium'`; 3–8s with `high`
-- **Cost:** with Claude Opus 4.7 + prompt caching in repeated suites, ~$0.01–0.03 per assertion
+- **Cost:** with Claude Opus 5.5 + prompt caching, roughly a cent per assertion at `effort: 'medium'` (estimate; measure yours with the usage reporter below). Ollama is free.
 - **CI:** set `workers: 1` or `2` if you hit rate limits
 - **Tip:** use `CachedProvider` in CI to avoid re-evaluating identical assertions across runs
+
+---
+
+### See what every run used
+
+Add the usage reporter next to your usual one:
+
+```ts
+// playwright.config.ts
+export default defineConfig({
+  reporter: [['list'], ['playwright-ai-matchers/reporter']],
+});
+```
+
+At the end of the run it prints the evaluations, tokens and an estimated cost per model:
+
+```text
+AI matchers: 12 evaluations
+  claude-opus-5-5  12 calls  in 2,431  out 5,880  cache read 41,280  cache write 3,440  ~$0.1478
+Estimated total: ~$0.1478 (list prices; your bill may differ)
+```
 
 ---
 
