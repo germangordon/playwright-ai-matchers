@@ -20,4 +20,4 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - uses: germangordon/redgate@v1
+      - uses: germangordon/redgate@v1.1.0
